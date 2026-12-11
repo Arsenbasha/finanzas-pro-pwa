@@ -203,22 +203,110 @@ function updateDbStatusLabel(text) {
   el.textContent = cloudCfg.enabled && getStoredSession() ? '☁️ Nube Familiar + IDB' : '💾 IndexedDB Local';
 }
 
+function recordDeletedIds(ids) {
+  if (!Array.isArray(state.deletedIds)) state.deletedIds = [];
+  ids.forEach((id) => {
+    if (id && !state.deletedIds.includes(id)) state.deletedIds.push(id);
+  });
+  // Keep last 500 tombstones to stay lightweight
+  if (state.deletedIds.length > 500) {
+    state.deletedIds = state.deletedIds.slice(-500);
+  }
+}
+
+function mergeArrayById(localArr = [], cloudArr = [], deletedSet = new Set()) {
+  const map = new Map();
+  const put = (item) => {
+    if (!item?.id || deletedSet.has(item.id)) return;
+    const prev = map.get(item.id);
+    if (!prev) {
+      map.set(item.id, item);
+      return;
+    }
+    const prevTs = Date.parse(prev.updatedAt || prev.createdAt || 0) || 0;
+    const nextTs = Date.parse(item.updatedAt || item.createdAt || 0) || 0;
+    if (nextTs >= prevTs) map.set(item.id, item);
+  };
+  cloudArr.forEach(put);
+  localArr.forEach(put);
+  return Array.from(map.values());
+}
+
+function mergeFamilyStates(localState, cloudState) {
+  if (!cloudState) return localState;
+  const localTs = Date.parse(localState?.updatedAt || 0) || 0;
+  const cloudTs = Date.parse(cloudState?.updatedAt || 0) || 0;
+  const cloudHasData = (cloudState.movements?.length || 0) > 0;
+  const localHasData = (localState.movements?.length || 0) > 0;
+
+  // Guard: never let a fresh/empty device wipe an existing family workspace unless explicitly reset
+  if (!localHasData && cloudHasData && !localState._explicitReset) {
+    return {
+      ...cloudState,
+      recurringBills: Array.isArray(cloudState.recurringBills) ? cloudState.recurringBills : [],
+      deletedIds: Array.isArray(cloudState.deletedIds) ? cloudState.deletedIds : []
+    };
+  }
+
+  const deletedSet = new Set([
+    ...(Array.isArray(cloudState.deletedIds) ? cloudState.deletedIds : []),
+    ...(Array.isArray(localState.deletedIds) ? localState.deletedIds : [])
+  ]);
+
+  const newer = localTs >= cloudTs ? localState : cloudState;
+  return {
+    ...newer,
+    movements: mergeArrayById(localState.movements, cloudState.movements, deletedSet),
+    recurringBills: mergeArrayById(localState.recurringBills, cloudState.recurringBills, deletedSet),
+    goals: mergeArrayById(localState.goals, cloudState.goals, deletedSet),
+    deletedIds: Array.from(deletedSet).slice(-500),
+    _explicitReset: false,
+    updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString()
+  };
+}
+
 async function flushSyncQueue(showSuccessToast = false) {
   if (isSyncingNow || !cloudCfg.enabled || !navigator.onLine) return false;
   const token = await getValidAccessToken();
   if (!token) return false;
   isSyncingNow = true;
   try {
-    updateDbStatusLabel('☁️ Subiendo cambios...');
+    updateDbStatusLabel('☁️ Sincronizando familia...');
+    // Pull latest cloud state first and merge by ID so two family phones never overwrite each other
+    const cloudRow = await pullFromCloud(cloudCfg, token).catch(() => null);
+    if (cloudRow?.payload) {
+      const merged = mergeFamilyStates(state, cloudRow.payload);
+      // If local was empty and cloud had data, adopt cloud without overwriting it
+      if ((state.movements?.length || 0) === 0 && (cloudRow.payload.movements?.length || 0) > 0 && !state._explicitReset) {
+        state = merged;
+        await clearPendingSyncOps();
+        pendingSyncCount = 0;
+        cloudCfg.lastSync = cloudRow.updated_at;
+        saveCloudConfig(cloudCfg);
+        saveState(state, true);
+        syncFilterSelects();
+        applyTheme();
+        updateSyncBadge();
+        updateDbStatusLabel('☁️ Nube Sincronizada');
+        render();
+        return true;
+      }
+      state = merged;
+      saveState(state, true);
+    }
+
     const res = await pushToCloud(cloudCfg, state, token);
     if (res.ok) {
       await clearPendingSyncOps();
       pendingSyncCount = 0;
+      state._explicitReset = false;
       cloudCfg.lastSync = res.updatedAt;
       saveCloudConfig(cloudCfg);
+      saveState(state, true);
       updateSyncBadge();
       updateDbStatusLabel('☁️ Nube Sincronizada');
-      if (showSuccessToast) showToast('☁️ Cambios pendientes sincronizados con la nube');
+      render();
+      if (showSuccessToast) showToast('☁️ Cambios familiares sincronizados');
       return true;
     }
     return false;
@@ -982,6 +1070,7 @@ function renderMovements(root, data) {
         return;
       }
       if (!confirm('¿Eliminar este movimiento permanentemente?')) return;
+      recordDeletedIds([m.id]);
       state.movements = state.movements.filter((x) => x.id !== m.id);
       saveState(state);
       showToast('Movimiento eliminado');
@@ -1295,6 +1384,7 @@ function renderBudgetAndGoals(root) {
   root.querySelectorAll('[data-del-bill]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!confirm('¿Eliminar esta factura periódica?')) return;
+      recordDeletedIds([btn.dataset.delBill]);
       state.recurringBills = state.recurringBills.filter((x) => x.id !== btn.dataset.delBill);
       saveState(state);
       showToast('Factura periódica eliminada');
@@ -1332,6 +1422,7 @@ function renderBudgetAndGoals(root) {
   root.querySelectorAll('[data-del-goal]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!confirm('¿Eliminar esta meta de ahorro?')) return;
+      recordDeletedIds([btn.dataset.delGoal]);
       state.goals = state.goals.filter((x) => x.id !== btn.dataset.delGoal);
       saveState(state);
       showToast('Meta eliminada');
@@ -1740,8 +1831,10 @@ function renderSettings(root) {
 
   document.getElementById('cfg-clear-movs').addEventListener('click', () => {
     if (!confirm('¿Poner todos los movimientos y metas ahorradas en 0? Tus categorías y presupuestos se mantendrán.')) return;
+    recordDeletedIds(state.movements.map((m) => m.id));
     state.movements = [];
     state.goals = state.goals.map((g) => ({ ...g, saved: 0 }));
+    state._explicitReset = true;
     saveState(state);
     showToast('Todo puesto en 0 — listo para empezar');
     render();
@@ -2635,6 +2728,7 @@ function init() {
   document.getElementById('btn-del-rec-single').addEventListener('click', () => {
     if (!pendingDeleteMovement) return;
     const id = pendingDeleteMovement.id;
+    recordDeletedIds([id]);
     state.movements = state.movements.filter((x) => x.id !== id);
     pendingDeleteMovement = null;
     saveState(state);
@@ -2647,11 +2741,14 @@ function init() {
     if (!pendingDeleteMovement) return;
     const target = pendingDeleteMovement;
     const targetDate = target.date || '';
-    const before = state.movements.length;
+    const toRemove = state.movements.filter(
+      (x) => isSameSeries(x, target) && (x.date || '') >= targetDate
+    );
+    recordDeletedIds(toRemove.map((x) => x.id));
     state.movements = state.movements.filter(
       (x) => !(isSameSeries(x, target) && (x.date || '') >= targetDate)
     );
-    const removed = before - state.movements.length;
+    const removed = toRemove.length;
     pendingDeleteMovement = null;
     saveState(state);
     closeModal('delete-recurring-modal');
@@ -2662,9 +2759,10 @@ function init() {
   document.getElementById('btn-del-rec-all').addEventListener('click', () => {
     if (!pendingDeleteMovement) return;
     const target = pendingDeleteMovement;
-    const before = state.movements.length;
+    const toRemove = state.movements.filter((x) => isSameSeries(x, target));
+    recordDeletedIds(toRemove.map((x) => x.id));
     state.movements = state.movements.filter((x) => !isSameSeries(x, target));
-    const removed = before - state.movements.length;
+    const removed = toRemove.length;
     pendingDeleteMovement = null;
     saveState(state);
     closeModal('delete-recurring-modal');

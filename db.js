@@ -3,7 +3,7 @@
 
 import { getEnvConfig } from './auth.js';
 
-export const LAN_URL = 'http://192.168.1.197:8085';
+export const LAN_URL = 'https://arsenbasha.github.io/finanzas-pro-pwa/';
 const IDB_NAME = 'FinanzasProDB';
 const IDB_VERSION = 2;
 const IDB_STORE_STATE = 'app_state';

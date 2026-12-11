@@ -9,6 +9,27 @@ const IDB_VERSION = 2;
 const IDB_STORE_STATE = 'app_state';
 const IDB_STORE_QUEUE = 'sync_queue';
 const CLOUD_CFG_KEY = 'finanzas_pro_cloud_cfg_v3';
+const LOCAL_QUEUE_KEY = 'finanzas_pro_sync_queue_v1';
+
+function readLocalQueue() {
+  try {
+    const raw = localStorage.getItem(LOCAL_QUEUE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalQueue(arr) {
+  try {
+    localStorage.setItem(LOCAL_QUEUE_KEY, JSON.stringify(arr));
+  } catch {}
+}
+
+export function getPendingSyncCountSync() {
+  return readLocalQueue().length;
+}
 
 export const SUPABASE_SETUP_SQL = `-- Ejecuta supabase/rls_family_auth.sql en tu SQL Editor de Supabase
 -- Habilita RLS estricto para miembros autenticados de la familia (workspace_members)
@@ -73,27 +94,36 @@ export async function idbLoadState() {
 }
 
 export async function enqueueSyncOp(label, stateSnapshot) {
+  const entry = {
+    label: label || 'Cambio local',
+    createdAt: new Date().toISOString(),
+    updatedAt: stateSnapshot?.updatedAt || new Date().toISOString()
+  };
+  // 1) Synchronous localStorage queue (100% reliable on iOS Safari standalone PWA!)
+  const q = readLocalQueue();
+  q.push(entry);
+  writeLocalQueue(q);
+
+  // 2) Mirror to IndexedDB best-effort
   try {
     const db = await openIDB();
-    if (!db) return 0;
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE_QUEUE, 'readwrite');
-      tx.objectStore(IDB_STORE_QUEUE).add({
-        label: label || 'Cambio local',
-        createdAt: new Date().toISOString(),
-        updatedAt: stateSnapshot?.updatedAt || new Date().toISOString()
+    if (db) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE_QUEUE, 'readwrite');
+        tx.objectStore(IDB_STORE_QUEUE).add(entry);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
       });
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error);
-    });
-    return await getPendingSyncCount();
+    }
   } catch (err) {
-    console.warn('IndexedDB queue enqueue fallback:', err);
-    return 0;
+    console.warn('IndexedDB queue mirror skipped:', err);
   }
+  return q.length;
 }
 
 export async function getPendingSyncCount() {
+  const localCount = readLocalQueue().length;
+  if (localCount > 0) return localCount;
   try {
     const db = await openIDB();
     if (!db) return 0;
@@ -109,6 +139,7 @@ export async function getPendingSyncCount() {
 }
 
 export async function clearPendingSyncOps() {
+  writeLocalQueue([]);
   try {
     const db = await openIDB();
     if (!db) return true;

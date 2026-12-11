@@ -25,6 +25,7 @@ import {
   idbLoadState,
   enqueueSyncOp,
   getPendingSyncCount,
+  getPendingSyncCountSync,
   clearPendingSyncOps,
   loadCloudConfig,
   saveCloudConfig,
@@ -83,7 +84,7 @@ function saveUiState() {
 let state = loadState();
 let cloudCfg = loadCloudConfig();
 let cloudSyncTimer = null;
-let pendingSyncCount = 0;
+let pendingSyncCount = getPendingSyncCountSync();
 let isSyncingNow = false;
 const initialUi = loadUiState();
 let activeTab = initialUi.activeTab;
@@ -374,11 +375,8 @@ async function syncWithCloud(isBackground = false) {
         ['INPUT', 'SELECT', 'TEXTAREA'].includes(activeEl.tagName);
       if (isEditingInput) return;
 
-      state = {
-        ...row.payload,
-        recurringBills: Array.isArray(row.payload.recurringBills) ? row.payload.recurringBills : [],
-        updatedAt: row.updated_at
-      };
+      // Always MERGE instead of blind overwrite so offline/local items are NEVER lost
+      state = mergeFamilyStates(state, row.payload);
       cloudCfg.lastSync = row.updated_at;
       saveCloudConfig(cloudCfg);
       saveState(state, true);

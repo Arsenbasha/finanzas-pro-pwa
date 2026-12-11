@@ -466,13 +466,29 @@ function computeAnalytics() {
     };
   });
 
-  // Category budget & actuals (adapts to selected month: x12 if Todo el año, x1 if specific month)
-  const budgetMultiplier = isAllYear ? 12 : 1;
+  // Category budget & actuals (adapts to selected month & category frequency!)
   const categoryStats = state.expenseCategories.map((cat, idx) => {
+    const freq = cat.frequency || 'Mensual';
+    const rawAmt = cat.budgetAmount !== undefined ? Number(cat.budgetAmount) : Number(cat.monthlyBudget) || 0;
+    const monthlyEq = getMonthlyEquivalent(rawAmt, freq);
+    const annualEq = getAnnualEquivalent(rawAmt, freq);
     const actual = filtered
       .filter((m) => m.type === 'Gasto' && m.category === cat.name)
       .reduce((s, m) => s + (Number(m.amount) || 0), 0);
-    const budget = (Number(cat.monthlyBudget) || 0) * budgetMultiplier;
+
+    // For non-monthly bills (Anual/Trimestral/etc.):
+    // - In "Todo el año", budget = full annual amount (e.g. 165 CHF)
+    // - In a specific month where the bill was actually paid, compare against the bill amount (165 CHF), not 13.75 CHF!
+    // - In a month with 0 spend, show the monthly sinking-fund equivalent (13.75 CHF)
+    let budget;
+    if (isAllYear) {
+      budget = annualEq;
+    } else if (freq !== 'Mensual' && actual > 0) {
+      budget = rawAmt;
+    } else {
+      budget = monthlyEq;
+    }
+
     const usage = budget > 0 ? actual / budget : 0;
     let status = 'ok';
     let statusLabel = '● OK';
@@ -486,8 +502,10 @@ function computeAnalytics() {
     return {
       name: cat.name,
       block: cat.block,
+      frequency: freq,
+      budgetAmount: rawAmt,
       color: cat.color || CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
-      monthlyBudget: Number(cat.monthlyBudget) || 0,
+      monthlyBudget: monthlyEq,
       budget,
       actual,
       available: budget - actual,
@@ -773,7 +791,10 @@ function renderDashboard(root, data) {
                 .map(
                   (c) => `
                 <tr>
-                  <td><span class="donut-dot" style="display:inline-block;background:${c.color};margin-right:7px"></span>${escapeHtml(c.name)}</td>
+                  <td>
+                    <span class="donut-dot" style="display:inline-block;background:${c.color};margin-right:7px"></span>${escapeHtml(c.name)}
+                    ${c.frequency && c.frequency !== 'Mensual' ? `<span class="badge badge-indigo" style="margin-left:5px;font-size:10px">🔄 ${escapeHtml(c.frequency)}</span>` : ''}
+                  </td>
                   <td class="num">${fmtMoney(c.budget)}</td>
                   <td class="num"><strong>${fmtMoney(c.actual)}</strong></td>
                   <td class="num">${Math.round(c.usage * 100)}%</td>
@@ -1085,8 +1106,10 @@ function renderMovements(root, data) {
 function renderBudgetAndGoals(root) {
   // Always compute full-year actuals per category like Presupuesto_y_Metas sheet
   const rows = state.expenseCategories.map((cat, idx) => {
-    const monthly = Number(cat.monthlyBudget) || 0;
-    const annual = monthly * 12;
+    const freq = cat.frequency || 'Mensual';
+    const rawAmt = cat.budgetAmount !== undefined ? Number(cat.budgetAmount) : Number(cat.monthlyBudget) || 0;
+    const monthly = Number(getMonthlyEquivalent(rawAmt, freq).toFixed(2));
+    const annual = Number(getAnnualEquivalent(rawAmt, freq).toFixed(2));
     const real = state.movements
       .filter((m) => m.type === 'Gasto' && m.category === cat.name)
       .reduce((s, m) => s + (Number(m.amount) || 0), 0);
@@ -1095,7 +1118,7 @@ function renderBudgetAndGoals(root) {
     let badge = '<span class="badge badge-ok">● OK</span>';
     if (pct > 1) badge = '<span class="badge badge-danger">✖ Excedido</span>';
     else if (pct >= 0.85) badge = '<span class="badge badge-warn">▲ Atención</span>';
-    return { idx, cat, monthly, annual, real, avail, pct, badge };
+    return { idx, cat, freq, rawAmt, monthly, annual, real, avail, pct, badge };
   });
 
   const totM = rows.reduce((s, r) => s + r.monthly, 0);
@@ -1130,7 +1153,9 @@ function renderBudgetAndGoals(root) {
             <tr>
               <th>Categoría</th>
               <th>Bloque 50/30/20</th>
-              <th class="num">Presupuesto Mensual</th>
+              <th>Frecuencia</th>
+              <th class="num">Importe</th>
+              <th class="num">Prorrateo Mes</th>
               <th class="num">Presupuesto Anual</th>
               <th class="num">Gasto Real Anual</th>
               <th class="num">Disponible Anual</th>
@@ -1146,12 +1171,13 @@ function renderBudgetAndGoals(root) {
                 <td>
                   <span class="donut-dot" style="display:inline-block;background:${r.cat.color};margin-right:7px"></span>
                   <strong>${escapeHtml(r.cat.name)}</strong>
-                  ${r.cat.frequency && r.cat.frequency !== 'Mensual' ? `<span class="badge badge-indigo" style="margin-left:6px">🔄 ${escapeHtml(r.cat.frequency)}</span>` : ''}
                 </td>
                 <td><span class="badge badge-neutral">${r.cat.block}</span></td>
+                <td><span class="badge ${r.freq === 'Mensual' ? 'badge-neutral' : 'badge-indigo'}">${r.freq === 'Mensual' ? 'Mensual' : `🔄 ${escapeHtml(r.freq)}`}</span></td>
                 <td class="num">
-                  <input type="number" class="input-inline" data-budget-idx="${r.idx}" value="${r.monthly}" min="0" step="10" />
+                  <input type="number" class="input-inline" data-budget-idx="${r.idx}" value="${r.rawAmt}" min="0" step="1" style="width:94px" title="Importe según frecuencia (${r.freq})" />
                 </td>
+                <td class="num">${fmtMoney(r.monthly, 2)}</td>
                 <td class="num">${fmtMoney(r.annual, 2)}</td>
                 <td class="num">${fmtMoney(r.real, 2)}</td>
                 <td class="num ${r.avail < 0 ? 'neg' : 'pos'}">${fmtMoney(r.avail, 2)}</td>
@@ -1162,7 +1188,7 @@ function renderBudgetAndGoals(root) {
               )
               .join('')}
             <tr class="total-row">
-              <td colspan="2">TOTAL PRESUPUESTO</td>
+              <td colspan="4">TOTAL PRESUPUESTO</td>
               <td class="num">${fmtMoney(totM, 2)}</td>
               <td class="num">${fmtMoney(totA, 2)}</td>
               <td class="num">${fmtMoney(totR, 2)}</td>
@@ -1334,12 +1360,12 @@ function renderBudgetAndGoals(root) {
     inp.addEventListener('change', (e) => {
       const idx = Number(e.target.dataset.budgetIdx);
       const cat = state.expenseCategories[idx];
-      const monthly = Math.max(0, Number(e.target.value) || 0);
-      cat.monthlyBudget = monthly;
-      const info = getFrequencyInfo(cat.frequency || 'Mensual');
-      cat.budgetAmount = Number((monthly * (info.months || 1)).toFixed(2));
+      const rawAmt = Math.max(0, Number(e.target.value) || 0);
+      const freq = cat.frequency || 'Mensual';
+      cat.budgetAmount = rawAmt;
+      cat.monthlyBudget = Number(getMonthlyEquivalent(rawAmt, freq).toFixed(2));
       saveState(state);
-      showToast(`Presupuesto de ${cat.name} actualizado`);
+      showToast(`Presupuesto (${freq}) de ${cat.name} actualizado`);
       render();
     });
   });
@@ -2545,6 +2571,16 @@ function init() {
   document.getElementById('mov-frequency').addEventListener('change', updateMovFrequencyHint);
   document.getElementById('mov-amount').addEventListener('input', updateMovFrequencyHint);
   document.getElementById('mov-date').addEventListener('change', updateMovFrequencyHint);
+  document.getElementById('mov-category').addEventListener('change', () => {
+    if (document.getElementById('mov-id').value) return;
+    if (document.getElementById('mov-type').value !== 'Gasto') return;
+    const catName = document.getElementById('mov-category').value;
+    const cat = state.expenseCategories.find((c) => c.name === catName);
+    if (cat?.frequency && cat.frequency !== 'Mensual') {
+      document.getElementById('mov-frequency').value = cat.frequency;
+      updateMovFrequencyHint();
+    }
+  });
 
   document.getElementById('movement-form').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -124,6 +124,26 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function getCurrentActor() {
+  const email = getStoredSession()?.user?.email || '';
+  if (!email) return { email: '', label: 'Local' };
+  const short = email.split('@')[0];
+  return { email, label: short || email };
+}
+
+function formatTimestamp(isoStr) {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString('es-ES', {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
 function showToast(msg) {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -790,7 +810,7 @@ function renderMovements(root, data) {
       if (movFilters.category !== 'Todas' && m.category !== movFilters.category) return false;
       if (movFilters.search) {
         const q = movFilters.search.toLowerCase();
-        const hay = `${m.description} ${m.category} ${m.method} ${m.date}`.toLowerCase();
+        const hay = `${m.description} ${m.category} ${m.method} ${m.date} ${m.createdBy || ''} ${m.createdByEmail || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -852,6 +872,7 @@ function renderMovements(root, data) {
               <th class="num">Monto</th>
               <th>Método</th>
               <th>Descripción</th>
+              <th>Registrado por</th>
               <th>Estado</th>
               <th class="num">Acciones</th>
             </tr>
@@ -859,12 +880,17 @@ function renderMovements(root, data) {
           <tbody>
             ${
               list.length === 0
-                ? `<tr><td colspan="10" style="text-align:center;padding:30px;color:var(--text-muted)">No hay movimientos que coincidan con los filtros actuales.</td></tr>`
+                ? `<tr><td colspan="11" style="text-align:center;padding:30px;color:var(--text-muted)">No hay movimientos que coincidan con los filtros actuales.</td></tr>`
                 : list
                     .map((m) => {
                       const monthName = getMonthFromDate(m.date) || '—';
                       const block = getCategoryBlock(m.type, m.category);
                       const isInc = m.type === 'Ingreso';
+                      const byLabel = m.createdBy || '—';
+                      const atLabel = formatTimestamp(m.createdAt);
+                      const auditTip = m.updatedBy
+                        ? `Creado por ${m.createdByEmail || byLabel} (${atLabel}) · Editado por ${m.updatedBy} (${formatTimestamp(m.updatedAt)})`
+                        : `Registrado por ${m.createdByEmail || byLabel} (${atLabel})`;
                       return `
                         <tr>
                           <td style="white-space:nowrap">${escapeHtml(m.date)}</td>
@@ -877,6 +903,10 @@ function renderMovements(root, data) {
                           <td>
                             ${escapeHtml(m.description)}
                             ${m.frequency && m.frequency !== 'Puntual' ? `<span class="badge badge-indigo" style="margin-left:6px">🔄 ${escapeHtml(m.frequency)}</span>` : ''}
+                          </td>
+                          <td style="white-space:nowrap" title="${escapeHtml(auditTip)}">
+                            <div style="font-size:12px;font-weight:700">${m.createdBy ? `👤 ${escapeHtml(byLabel)}` : '<span style="color:var(--text-muted)">—</span>'}</div>
+                            ${m.createdAt ? `<div style="font-size:10.5px;color:var(--text-muted)">${atLabel}</div>` : ''}
                           </td>
                           <td>
                             <button class="badge status-toggle ${m.status === 'Pagado' ? 'badge-ok' : 'badge-warn'}" data-toggle-status="${m.id}" title="Clic para alternar estado">
@@ -1095,7 +1125,10 @@ function renderBudgetAndGoals(root) {
                       const aEq = getAnnualEquivalent(b.amount, b.frequency);
                       return `
                         <tr>
-                          <td><strong>${escapeHtml(b.name)}</strong></td>
+                          <td>
+                            <strong>${escapeHtml(b.name)}</strong>
+                            ${b.createdBy ? `<div style="font-size:10.5px;color:var(--text-muted)">👤 ${escapeHtml(b.createdBy)} · ${formatTimestamp(b.createdAt)}</div>` : ''}
+                          </td>
                           <td>${escapeHtml(b.category)}</td>
                           <td><span class="badge badge-indigo">🔄 ${escapeHtml(b.frequency)}</span></td>
                           <td class="num">${fmtMoney(b.amount, 2)}</td>
@@ -1160,7 +1193,10 @@ function renderBudgetAndGoals(root) {
                 const pCls = g.priority === 'Alta' ? 'badge-danger' : g.priority === 'Media' ? 'badge-warn' : 'badge-neutral';
                 return `
                   <tr>
-                    <td><strong>${escapeHtml(g.name)}</strong></td>
+                    <td>
+                      <strong>${escapeHtml(g.name)}</strong>
+                      ${g.createdBy ? `<div style="font-size:10.5px;color:var(--text-muted)">👤 ${escapeHtml(g.createdBy)} · ${formatTimestamp(g.createdAt)}</div>` : ''}
+                    </td>
                     <td class="num">${fmtMoney(g.target, 2)}</td>
                     <td class="num"><strong class="pos">${fmtMoney(g.saved, 2)}</strong></td>
                     <td class="num">${fmtMoney(missing, 2)}</td>
@@ -1226,6 +1262,8 @@ function renderBudgetAndGoals(root) {
       const b = state.recurringBills.find((x) => x.id === btn.dataset.payBill);
       if (!b) return;
       const payDate = new Date().toISOString().slice(0, 10);
+      const actor = getCurrentActor();
+      const nowIso = new Date().toISOString();
       state.movements.unshift({
         id: `mov-${Date.now()}`,
         type: 'Gasto',
@@ -1235,7 +1273,10 @@ function renderBudgetAndGoals(root) {
         method: b.method || state.paymentMethods[0] || 'Transferencia',
         status: 'Pagado',
         frequency: b.frequency,
-        description: `${b.name} (${b.frequency})`
+        description: `${b.name} (${b.frequency})`,
+        createdBy: actor.label,
+        createdByEmail: actor.email,
+        createdAt: nowIso
       });
       b.nextDueDate = advanceDateByFrequency(b.nextDueDate || payDate, b.frequency);
       saveState(state);
@@ -1272,6 +1313,9 @@ function renderBudgetAndGoals(root) {
       const amt = Number(ans);
       if (isNaN(amt) || amt <= 0) return;
       g.saved = (Number(g.saved) || 0) + amt;
+      const actor = getCurrentActor();
+      g.updatedBy = actor.label;
+      g.updatedAt = new Date().toISOString();
       saveState(state);
       showToast(`+${fmtMoney(amt)} añadidos a ${g.name}`);
       render();
@@ -2235,7 +2279,7 @@ function downloadFile(filename, content, mime) {
 }
 
 function exportCSV() {
-  const headers = ['Fecha', 'Mes', 'Año', 'Tipo', 'Categoría', 'Bloque 50/30/20', 'Monto', 'Método de Pago', 'Descripción', 'Estado'];
+  const headers = ['Fecha', 'Mes', 'Año', 'Tipo', 'Categoría', 'Bloque 50/30/20', 'Monto', 'Método de Pago', 'Descripción', 'Estado', 'Registrado por', 'Fecha/Hora Registro'];
   const rows = state.movements.map((m) => [
     m.date,
     getMonthFromDate(m.date) || '',
@@ -2246,7 +2290,9 @@ function exportCSV() {
     m.amount,
     m.method,
     `"${String(m.description || '').replace(/"/g, '""')}"`,
-    m.status
+    m.status,
+    m.createdByEmail || m.createdBy || '',
+    m.createdAt || ''
   ]);
   const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
   downloadFile(`finanzas-pro-movimientos-${state.settings.year}.csv`, '\uFEFF' + csv, 'text/csv;charset=utf-8;');
@@ -2412,6 +2458,8 @@ function init() {
     const id = document.getElementById('mov-id').value;
     const frequency = document.getElementById('mov-frequency').value || 'Puntual';
     const projectYear = document.getElementById('mov-project-year')?.checked !== false;
+    const actor = getCurrentActor();
+    const nowIso = new Date().toISOString();
     const payload = {
       id: id || `mov-${Date.now()}`,
       type: document.getElementById('mov-type').value,
@@ -2431,6 +2479,8 @@ function init() {
         state.movements[idx] = {
           ...state.movements[idx],
           ...payload,
+          updatedBy: actor.label,
+          updatedAt: nowIso,
           projected: prevFreq === frequency ? state.movements[idx].projected : false
         };
       }
@@ -2453,7 +2503,10 @@ function init() {
           seriesId,
           projected: true,
           date: d,
-          status: idx === 0 ? payload.status : d > today ? 'Pendiente' : payload.status
+          status: idx === 0 ? payload.status : d > today ? 'Pendiente' : payload.status,
+          createdBy: actor.label,
+          createdByEmail: actor.email,
+          createdAt: nowIso
         });
       });
 
@@ -2472,7 +2525,10 @@ function init() {
             amount: payload.amount,
             frequency,
             method: payload.method,
-            nextDueDate: advanceDateByFrequency(lastDate, frequency)
+            nextDueDate: advanceDateByFrequency(lastDate, frequency),
+            createdBy: actor.label,
+            createdByEmail: actor.email,
+            createdAt: nowIso
           });
         }
       }
@@ -2496,6 +2552,8 @@ function init() {
     e.preventDefault();
     if (!Array.isArray(state.recurringBills)) state.recurringBills = [];
     const id = document.getElementById('bill-id').value;
+    const actor = getCurrentActor();
+    const nowIso = new Date().toISOString();
     const payload = {
       id: id || `bill-${Date.now()}`,
       name: document.getElementById('bill-name').value.trim(),
@@ -2508,10 +2566,22 @@ function init() {
 
     if (id) {
       const idx = state.recurringBills.findIndex((b) => b.id === id);
-      if (idx >= 0) state.recurringBills[idx] = payload;
+      if (idx >= 0) {
+        state.recurringBills[idx] = {
+          ...state.recurringBills[idx],
+          ...payload,
+          updatedBy: actor.label,
+          updatedAt: nowIso
+        };
+      }
       showToast(`Factura "${payload.name}" actualizada`);
     } else {
-      state.recurringBills.push(payload);
+      state.recurringBills.push({
+        ...payload,
+        createdBy: actor.label,
+        createdByEmail: actor.email,
+        createdAt: nowIso
+      });
       showToast(`Factura "${payload.name}" (${payload.frequency}) añadida`);
     }
 
@@ -2524,6 +2594,8 @@ function init() {
   document.getElementById('goal-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const id = document.getElementById('goal-id').value;
+    const actor = getCurrentActor();
+    const nowIso = new Date().toISOString();
     const payload = {
       id: id || `goal-${Date.now()}`,
       name: document.getElementById('goal-name').value.trim(),
@@ -2535,10 +2607,22 @@ function init() {
 
     if (id) {
       const idx = state.goals.findIndex((g) => g.id === id);
-      if (idx >= 0) state.goals[idx] = payload;
+      if (idx >= 0) {
+        state.goals[idx] = {
+          ...state.goals[idx],
+          ...payload,
+          updatedBy: actor.label,
+          updatedAt: nowIso
+        };
+      }
       showToast('Meta actualizada');
     } else {
-      state.goals.push(payload);
+      state.goals.push({
+        ...payload,
+        createdBy: actor.label,
+        createdByEmail: actor.email,
+        createdAt: nowIso
+      });
       showToast(`Meta "${payload.name}" creada`);
     }
 

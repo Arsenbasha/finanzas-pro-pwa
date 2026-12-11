@@ -39,7 +39,12 @@ import {
   getValidAccessToken,
   signOut,
   getUserWorkspaces,
-  joinFamilyWorkspace
+  joinFamilyWorkspace,
+  isBiometricAvailable,
+  getBiometricConfig,
+  enableBiometricLock,
+  disableBiometricLock,
+  verifyBiometricUnlock
 } from './auth.js';
 
 // Global App State
@@ -153,10 +158,12 @@ function updateUserChrome() {
   const session = getStoredSession();
   const bar = document.getElementById('side-user-bar');
   const emailEl = document.getElementById('side-user-email');
+  const lockBtn = document.getElementById('btn-lock-bio');
   if (!bar || !emailEl) return;
   if (session?.user?.email) {
     bar.style.display = 'flex';
     emailEl.textContent = session.user.email;
+    if (lockBtn) lockBtn.style.display = getBiometricConfig() ? 'inline-block' : 'none';
   } else {
     bar.style.display = 'none';
   }
@@ -1412,6 +1419,13 @@ function renderSettings(root) {
       <div class="toolbar">
         <button type="button" class="btn btn-emerald btn-sm" id="btn-cloud-sync-now">☁️ Sincronizar ahora</button>
         <button type="button" class="btn btn-sm" id="btn-cloud-pull">⬇ Actualizar desde la nube</button>
+        ${
+          session
+            ? getBiometricConfig()
+              ? '<button type="button" class="btn btn-sm" id="btn-toggle-bio">🔓 Desactivar Face ID / Touch ID</button>'
+              : '<button type="button" class="btn btn-primary btn-sm" id="btn-toggle-bio">🔐 Activar Face ID / Touch ID</button>'
+            : ''
+        }
         ${session ? '<button type="button" class="btn btn-sm btn-danger" id="btn-settings-logout">🚪 Cerrar sesión</button>' : ''}
       </div>
     </div>
@@ -1629,6 +1643,26 @@ function renderSettings(root) {
       render();
     } catch (err) {
       alert(`Error al descargar de Supabase:\n${err.message}`);
+    }
+  });
+
+  document.getElementById('btn-toggle-bio')?.addEventListener('click', async () => {
+    const session = getStoredSession();
+    if (!session) return;
+    if (getBiometricConfig()) {
+      disableBiometricLock();
+      updateUserChrome();
+      showToast('Face ID / Touch ID desactivado en este dispositivo');
+      render();
+      return;
+    }
+    try {
+      await enableBiometricLock(session.user?.email || '');
+      updateUserChrome();
+      showToast('🔐 Face ID / Touch ID activado para acceso rápido');
+      render();
+    } catch (err) {
+      alert(err.message || 'No se pudo activar Face ID / Touch ID.');
     }
   });
 
@@ -2622,6 +2656,9 @@ function init() {
     await flushSyncQueue(true);
   });
 
+  document.getElementById('btn-lock-bio')?.addEventListener('click', () => {
+    if (getBiometricConfig()) showAuthScreen('bio');
+  });
   document.getElementById('btn-logout')?.addEventListener('click', handleLogout);
   wireAuthForms();
 
@@ -2657,15 +2694,73 @@ function showAuthScreen(step = 'login') {
   const screen = document.getElementById('auth-screen');
   const loginForm = document.getElementById('auth-login-form');
   const familyForm = document.getElementById('auth-family-form');
+  const bioPanel = document.getElementById('auth-bio-panel');
   const session = getStoredSession();
   screen.style.display = 'flex';
+  loginForm.style.display = step === 'login' ? 'flex' : 'none';
+  familyForm.style.display = step === 'family' ? 'flex' : 'none';
+  if (bioPanel) bioPanel.style.display = step === 'bio' ? 'flex' : 'none';
+
   if (step === 'family') {
-    loginForm.style.display = 'none';
-    familyForm.style.display = 'flex';
     document.getElementById('auth-user-email').textContent = session?.user?.email || '';
-  } else {
-    loginForm.style.display = 'flex';
-    familyForm.style.display = 'none';
+  } else if (step === 'bio') {
+    const bioCfg = getBiometricConfig();
+    document.getElementById('auth-bio-email').textContent = session?.user?.email || bioCfg?.email || '';
+    const errEl = document.getElementById('auth-bio-error');
+    if (errEl) errEl.style.display = 'none';
+  }
+}
+
+async function completeAuthenticatedBoot() {
+  const session = getStoredSession();
+  if (!session) {
+    showAuthScreen('login');
+    return;
+  }
+  updateUserChrome();
+  if (!navigator.onLine) {
+    hideAuthScreen();
+    updateDbStatusLabel();
+    return;
+  }
+  const token = await getValidAccessToken();
+  if (!token) {
+    showAuthScreen('login');
+    return;
+  }
+  const memberships = await getUserWorkspaces(token);
+  if (memberships.length === 0) {
+    showAuthScreen('family');
+    return;
+  }
+  cloudCfg.workspaceId = memberships[0].workspace_id;
+  saveCloudConfig(cloudCfg);
+  hideAuthScreen();
+  await syncWithCloud(false);
+}
+
+async function triggerBiometricUnlock() {
+  const errEl = document.getElementById('auth-bio-error');
+  const btn = document.getElementById('btn-bio-unlock');
+  if (errEl) errEl.style.display = 'none';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Verificando Face ID...';
+  }
+  try {
+    await verifyBiometricUnlock();
+    await completeAuthenticatedBoot();
+    showToast('🔓 Desbloqueado con Face ID');
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = 'Pulsa el botón para verificar con Face ID / Touch ID o usa tu contraseña.';
+      errEl.style.display = 'block';
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔐 Desbloquear con Face ID / Touch ID';
+    }
   }
 }
 
@@ -2747,6 +2842,14 @@ function wireAuthForms() {
     updateUserChrome();
     showAuthScreen('login');
   });
+
+  document.getElementById('btn-bio-unlock')?.addEventListener('click', () => {
+    triggerBiometricUnlock();
+  });
+
+  document.getElementById('btn-bio-use-password')?.addEventListener('click', () => {
+    showAuthScreen('login');
+  });
 }
 
 async function bootAppWithAuth() {
@@ -2784,31 +2887,15 @@ async function bootAppWithAuth() {
       return;
     }
 
-    updateUserChrome();
-
-    // If offline with a valid stored session, let the user use the app offline immediately
-    if (!navigator.onLine) {
-      hideAuthScreen();
-      updateDbStatusLabel();
+    // If Face ID / Touch ID quick-lock is enabled on this device, prompt biometric unlock!
+    if (getBiometricConfig() && (await isBiometricAvailable())) {
+      showAuthScreen('bio');
+      // Try auto-prompting immediately (if OS requires tap, the button is already visible)
+      triggerBiometricUnlock();
       return;
     }
 
-    const token = await getValidAccessToken();
-    if (!token) {
-      showAuthScreen('login');
-      return;
-    }
-
-    const memberships = await getUserWorkspaces(token);
-    if (memberships.length === 0) {
-      showAuthScreen('family');
-      return;
-    }
-
-    cloudCfg.workspaceId = memberships[0].workspace_id;
-    saveCloudConfig(cloudCfg);
-    hideAuthScreen();
-    await syncWithCloud(false);
+    await completeAuthenticatedBoot();
   } catch (err) {
     console.warn('Boot auth/hydration notice:', err);
   }

@@ -504,6 +504,17 @@ body {
   color: var(--red);
 }
 
+.bio-icon-circle {
+  width: 64px;
+  height: 64px;
+  margin: 4px auto;
+  border-radius: 50%;
+  background: var(--indigo-soft);
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+}
+
 /* Navigation Tabs */
 .nav-tabs {
   background: var(--surface);

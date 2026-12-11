@@ -182,3 +182,129 @@ export async function joinFamilyWorkspace(accessToken, familyCode) {
     return text.replace(/^"|"$/g, '');
   }
 }
+
+// ============================================================================
+// BIOMETRIC QUICK UNLOCK (Face ID / Touch ID via WebAuthn Platform Authenticator)
+// ============================================================================
+const BIO_KEY = 'finanzas_pro_bio_cred_v1';
+
+function bufToBase64Url(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBuf(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+export async function isBiometricAvailable() {
+  try {
+    if (!window.PublicKeyCredential || !navigator.credentials) return false;
+    if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function') {
+      return false;
+    }
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
+export function getBiometricConfig() {
+  try {
+    const raw = localStorage.getItem(BIO_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function disableBiometricLock() {
+  try {
+    localStorage.removeItem(BIO_KEY);
+  } catch {}
+}
+
+export async function enableBiometricLock(userEmail) {
+  const supported = await isBiometricAvailable();
+  if (!supported) {
+    throw new Error('Este dispositivo o navegador no soporta Face ID / Touch ID aquí (requiere HTTPS o localhost).');
+  }
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+  const userId = new TextEncoder().encode(String(userEmail || 'familia').slice(0, 64));
+
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge,
+      rp: {
+        name: 'Finanzas Pro Familiar',
+        id: window.location.hostname
+      },
+      user: {
+        id: userId,
+        name: userEmail || 'familia@finanzaspro',
+        displayName: userEmail || 'Finanzas Pro'
+      },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },   // ES256 (Face ID / Touch ID)
+        { type: 'public-key', alg: -257 }  // RS256 fallback
+      ],
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred'
+      },
+      timeout: 60000,
+      attestation: 'none'
+    }
+  });
+
+  if (!cred || !cred.rawId) {
+    throw new Error('No se pudo registrar Face ID / Touch ID.');
+  }
+
+  const saved = {
+    credentialId: bufToBase64Url(cred.rawId),
+    email: userEmail || '',
+    createdAt: new Date().toISOString()
+  };
+  localStorage.setItem(BIO_KEY, JSON.stringify(saved));
+  return saved;
+}
+
+export async function verifyBiometricUnlock() {
+  const cfg = getBiometricConfig();
+  if (!cfg?.credentialId) {
+    throw new Error('Face ID no está configurado en este dispositivo.');
+  }
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      rpId: window.location.hostname,
+      allowCredentials: [
+        {
+          type: 'public-key',
+          id: base64UrlToBuf(cfg.credentialId),
+          transports: ['internal']
+        }
+      ],
+      userVerification: 'required',
+      timeout: 60000
+    }
+  });
+
+  if (!assertion) {
+    throw new Error('Verificación biométrica cancelada.');
+  }
+  return true;
+}

@@ -52,6 +52,17 @@
         <button type="submit" id="auth-family-btn" class="btn btn-emerald" style="width:100%;padding:11px">Vincularme a mi familia</button>
         <button type="button" id="auth-family-logout" class="btn btn-sm" style="width:100%">Cambiar de cuenta</button>
       </form>
+
+      <!-- Step 3: Instant Face ID / Touch ID Unlock -->
+      <div id="auth-bio-panel" class="auth-form" style="display:none;text-align:center">
+        <div class="bio-icon-circle">🪪</div>
+        <p class="card-sub" style="font-size:13px">Acceso rápido para <strong id="auth-bio-email"></strong></p>
+        <div id="auth-bio-error" class="auth-error" style="display:none"></div>
+        <button type="button" id="btn-bio-unlock" class="btn btn-primary" style="width:100%;padding:12px;font-size:14px">
+          🔐 Desbloquear con Face ID / Touch ID
+        </button>
+        <button type="button" id="btn-bio-use-password" class="btn btn-sm" style="width:100%">Usar email y contraseña</button>
+      </div>
     </div>
   </div>
 
@@ -152,7 +163,8 @@
           <span id="offline-dot" title="Estado de red">●</span>
         </div>
         <div id="side-user-bar" style="display:none;justify-content:space-between;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--sidebar-border)">
-          <span id="side-user-email" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+          <span id="side-user-email" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></span>
+          <button type="button" id="btn-lock-bio" style="display:none;background:none;border:none;color:#38BDF8;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="Bloquear con Face ID">🔒</button>
           <button type="button" id="btn-logout" style="background:none;border:none;color:#F87171;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap">Salir</button>
         </div>
       </div>

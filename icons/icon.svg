@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="4"/>
+  <!-- Stylized diamond + upward chart bars -->
+  <path d="M256 96 L328 168 L256 240 L184 168 Z" fill="url(#accent)"/>
+  <rect x="128" y="316" width="52" height="84" rx="14" fill="#38BDF8" opacity="0.85"/>
+  <rect x="204" y="276" width="52" height="124" rx="14" fill="#6366F1"/>
+  <rect x="280" y="236" width="52" height="164" rx="14" fill="#10B981"/>
+  <rect x="356" y="196" width="28" height="204" rx="14" fill="#34D399" opacity="0.9"/>
+</svg>

@@ -1,0 +1,10 @@
+{
+  "name": "finanzas-pro-pwa",
+  "version": "2.0.0",
+  "private": true,
+  "description": "PWA familiar offline-first de ingresos, gastos, presupuestos y metas con Supabase Auth + RLS",
+  "scripts": {
+    "build": "node scripts/build-env.mjs",
+    "dev": "node scripts/build-env.mjs && python3 -m http.server 8085"
+  }
+}

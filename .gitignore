@@ -1,0 +1,8 @@
+# Entorno y archivos generados (nunca subir credenciales reales a Git)
+.env
+.env.local
+.env.*.local
+env.js
+dist/
+node_modules/
+.DS_Store

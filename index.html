@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>FINANZAS PRO — Control Dinámico de Ingresos y Gastos</title>
+  <meta name="description" content="PWA ejecutiva de ingresos y gastos dinámicos, regla 50/30/20, presupuestos, mapa de calor mensual y metas de ahorro." />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Finanzas Pro" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Minimalist Private Family Login & Family Code Gate -->
+  <div id="auth-screen" class="auth-screen" style="display:none">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark">◆</div>
+        <div>
+          <div class="brand-title" style="color:var(--text)">FINANZAS PRO</div>
+          <div class="card-sub">Acceso privado familiar</div>
+        </div>
+      </div>
+
+      <!-- Step 1: Email & Password (No public sign-up) -->
+      <form id="auth-login-form" class="auth-form">
+        <div class="form-field">
+          <label for="auth-email">Correo electrónico</label>
+          <input type="email" id="auth-email" class="input" autocomplete="email" placeholder="tu@correo.com" required />
+        </div>
+        <div class="form-field">
+          <label for="auth-password">Contraseña</label>
+          <input type="password" id="auth-password" class="input" autocomplete="current-password" placeholder="••••••••" required />
+        </div>
+        <div id="auth-error" class="auth-error" style="display:none"></div>
+        <button type="submit" id="auth-submit-btn" class="btn btn-primary" style="width:100%;padding:11px">Iniciar sesión</button>
+        <p class="card-sub" style="text-align:center;font-size:11.5px">Acceso privado solo para cuentas autorizadas. Sin registro público.</p>
+      </form>
+
+      <!-- Step 2: One-time Family Code linking -->
+      <form id="auth-family-form" class="auth-form" style="display:none">
+        <p class="card-sub" style="font-size:13px">Sesión iniciada como <strong id="auth-user-email"></strong>. Introduce el <strong>Código Familiar</strong> una sola vez para acceder al presupuesto compartido:</p>
+        <div class="form-field">
+          <label for="auth-family-code">Código Familiar</label>
+          <input type="text" id="auth-family-code" class="input" placeholder="Ej. FAMILIA-2026" required />
+        </div>
+        <div id="auth-family-error" class="auth-error" style="display:none"></div>
+        <button type="submit" id="auth-family-btn" class="btn btn-emerald" style="width:100%;padding:11px">Vincularme a mi familia</button>
+        <button type="button" id="auth-family-logout" class="btn btn-sm" style="width:100%">Cambiar de cuenta</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="app-shell">
+    <!-- Executive Dark Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">◆</div>
+        <div>
+          <div class="brand-title">FINANZAS PRO</div>
+          <div class="brand-sub" id="brand-sub">Executive Dashboard 2026</div>
+        </div>
+      </div>
+
+      <!-- Live Filters -->
+      <div class="side-section">
+        <div class="side-label">Filtros en Vivo</div>
+        <div class="filter-field">
+          <label for="filter-month">Período / Mes</label>
+          <select id="filter-month" class="side-select"></select>
+        </div>
+        <div class="filter-field">
+          <label for="filter-method">Método de Pago</label>
+          <select id="filter-method" class="side-select"></select>
+        </div>
+        <div class="filter-field">
+          <label for="filter-status">Estado de Pago</label>
+          <select id="filter-status" class="side-select">
+            <option value="Todos">Todos</option>
+            <option value="Pagado">Pagado</option>
+            <option value="Pendiente">Pendiente</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Regla 50 / 30 / 20 -->
+      <div class="side-section">
+        <div class="side-label">Regla 50 / 30 / 20 (Vivo)</div>
+        <div class="rule-item">
+          <div class="rule-head">
+            <span>Necesidades (Meta 50%)</span>
+            <strong id="rule-needs-pct">0.0%</strong>
+          </div>
+          <div class="progress-track">
+            <div id="rule-needs-bar" class="progress-fill" style="width:0%;background:#38BDF8"></div>
+          </div>
+        </div>
+        <div class="rule-item">
+          <div class="rule-head">
+            <span>Deseos (Meta 30%)</span>
+            <strong id="rule-wants-pct">0.0%</strong>
+          </div>
+          <div class="progress-track">
+            <div id="rule-wants-bar" class="progress-fill" style="width:0%;background:#A855F7"></div>
+          </div>
+        </div>
+        <div class="rule-item">
+          <div class="rule-head">
+            <span>Ahorro (Meta 20%+)</span>
+            <strong id="rule-savings-pct">0.0%</strong>
+          </div>
+          <div class="progress-track">
+            <div id="rule-savings-bar" class="progress-fill" style="width:0%;background:#10B981"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Radar Financiero -->
+      <div class="side-section">
+        <div class="side-label">Radar Financiero</div>
+        <div class="radar-card clickable" id="radar-pending-card" title="Ver pagos pendientes">
+          <div class="radar-title">Pagos Pendientes</div>
+          <div class="radar-val" id="radar-pending-val">0 CHF</div>
+          <div class="radar-sub" id="radar-pending-sub">0 pagos por liquidar</div>
+        </div>
+        <div class="radar-card">
+          <div class="radar-title">Mayor Categoría de Gasto</div>
+          <div class="radar-val" id="radar-top-cat">—</div>
+          <div class="radar-sub" id="radar-top-sub">0 CHF (0%)</div>
+        </div>
+        <div class="radar-card">
+          <div class="radar-title">Ahorro Promedio / Mes</div>
+          <div class="radar-val" id="radar-avg-save">0 CHF</div>
+          <div class="radar-sub" id="radar-avg-sub">Meta ahorro: 25%</div>
+        </div>
+        <div class="radar-card clickable" id="radar-bills-card" title="Gestionar facturas periódicas (anuales, trimestrales...)">
+          <div class="radar-title">Provisión Facturas Fijas</div>
+          <div class="radar-val" id="radar-bills-val">0 CHF / mes</div>
+          <div class="radar-sub" id="radar-bills-sub">0 facturas periódicas</div>
+        </div>
+      </div>
+
+      <div class="side-footer" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span id="db-status-label">💾 IndexedDB Local</span>
+          <span id="offline-dot" title="Estado de red">●</span>
+        </div>
+        <div id="side-user-bar" style="display:none;justify-content:space-between;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--sidebar-border)">
+          <span id="side-user-email" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+          <button type="button" id="btn-logout" style="background:none;border:none;color:#F87171;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap">Salir</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-btn" class="menu-btn" aria-label="Abrir filtros">☰</button>
+          <div>
+            <div class="page-title" id="page-title">Panel de Control Financiero — Visión Ejecutiva</div>
+            <div class="filter-pill-bar" id="active-filter-summary">Filtro activo: Todo el año | Método: Todos | Estado: Todos</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button type="button" id="sync-queue-badge" class="sync-badge" style="display:none" title="Haz clic para reintentar sincronización"></button>
+          <div id="health-badge" class="health-badge optima">● SALUD FINANCIERA: ÓPTIMA</div>
+          <button id="btn-install-pwa" class="btn btn-sm" style="display:none">⬇ Instalar App</button>
+          <button id="btn-open-qr" class="btn btn-sm" title="Abrir en tu móvil con QR">📱 QR Móvil</button>
+          <button id="btn-theme" class="btn btn-icon" title="Cambiar tema">🌙</button>
+          <button id="btn-new-income" class="btn btn-emerald">+ Ingreso</button>
+          <button id="btn-new-expense" class="btn btn-primary">− Gasto</button>
+        </div>
+      </header>
+
+      <nav class="nav-tabs" id="nav-tabs" aria-label="Secciones">
+        <button class="nav-tab active" data-tab="dashboard">📊 Dashboard</button>
+        <button class="nav-tab" data-tab="movements">🧾 Movimientos</button>
+        <button class="nav-tab" data-tab="budget">🎯 Presupuesto y Metas</button>
+        <button class="nav-tab" data-tab="heatmap">🔥 Mapa Mensual</button>
+        <button class="nav-tab" data-tab="settings">⚙️ Configuración</button>
+      </nav>
+
+      <main id="view-root" class="content"></main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Navegación móvil">
+    <button class="active" data-tab="dashboard"><span class="m-ico">📊</span><span>Panel</span></button>
+    <button data-tab="movements"><span class="m-ico">🧾</span><span>Movs</span></button>
+    <button data-tab="budget"><span class="m-ico">🎯</span><span>Metas</span></button>
+    <button data-tab="heatmap"><span class="m-ico">🔥</span><span>Mapa</span></button>
+    <button data-tab="settings"><span class="m-ico">⚙️</span><span>Config</span></button>
+  </nav>
+
+  <!-- Modal: Nuevo / Editar Movimiento -->
+  <div id="movement-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="mov-modal-title">
+      <div class="modal-header">
+        <h3 id="mov-modal-title">Nuevo Movimiento</h3>
+        <button class="btn btn-icon" data-close-modal="movement-modal">✕</button>
+      </div>
+      <form id="movement-form">
+        <div class="modal-body">
+          <input type="hidden" id="mov-id" />
+          <input type="hidden" id="mov-type" value="Ingreso" />
+          <div class="type-switch" role="group" aria-label="Tipo de movimiento">
+            <button type="button" class="type-btn income active" data-set-type="Ingreso">+ Ingreso (Entrada)</button>
+            <button type="button" class="type-btn expense" data-set-type="Gasto">− Gasto (Salida)</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="mov-amount" id="mov-amount-label">Monto del Ingreso</label>
+              <input type="number" id="mov-amount" class="input" step="0.01" min="0.01" placeholder="0.00" required />
+            </div>
+            <div class="form-field">
+              <label for="mov-date">Fecha</label>
+              <input type="date" id="mov-date" class="input" required />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="mov-category" id="mov-category-label">Fuente / Categoría de Ingreso</label>
+              <select id="mov-category" class="select" required></select>
+            </div>
+            <div class="form-field">
+              <label for="mov-method" id="mov-method-label">Cuenta / Método de Cobro</label>
+              <select id="mov-method" class="select" required></select>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="mov-frequency">Frecuencia</label>
+              <select id="mov-frequency" class="select">
+                <option value="Puntual">Puntual (una vez)</option>
+                <option value="Mensual">Mensual (cada mes)</option>
+                <option value="Bimestral">Bimestral (cada 2 meses)</option>
+                <option value="Trimestral">Trimestral (cada 3 meses)</option>
+                <option value="Semestral">Semestral (cada 6 meses)</option>
+                <option value="Anual">Anual (1 vez al año)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="mov-status">Estado</label>
+              <select id="mov-status" class="select" required>
+                <option value="Pagado" id="mov-status-paid-opt">Recibido / Pagado</option>
+                <option value="Pendiente">Pendiente</option>
+              </select>
+            </div>
+          </div>
+          <div id="mov-freq-hint" class="summary-strip" style="display:none;padding:9px 12px;font-size:12px"></div>
+          <label id="mov-project-wrap" style="display:none;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer">
+            <input type="checkbox" id="mov-project-year" checked />
+            <span id="mov-project-label">Generar automáticamente en los meses posteriores del año</span>
+          </label>
+          <div class="form-field">
+            <label for="mov-desc">Descripción</label>
+            <input type="text" id="mov-desc" class="input" placeholder="Ej. Nómina mensual, Seguro coche, Luz trimestral..." required />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="movement-modal">Cancelar</button>
+          <button type="submit" id="mov-submit-btn" class="btn btn-emerald">Guardar Ingreso</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nueva / Editar Meta -->
+  <div id="goal-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="goal-modal-title">
+      <div class="modal-header">
+        <h3 id="goal-modal-title">Nueva Meta de Ahorro</h3>
+        <button class="btn btn-icon" data-close-modal="goal-modal">✕</button>
+      </div>
+      <form id="goal-form">
+        <div class="modal-body">
+          <input type="hidden" id="goal-id" />
+          <div class="form-field">
+            <label for="goal-name">Nombre de la Meta</label>
+            <input type="text" id="goal-name" class="input" placeholder="Ej. Fondo de Emergencia" required />
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="goal-target">Objetivo Total</label>
+              <input type="number" id="goal-target" class="input" step="1" min="1" required />
+            </div>
+            <div class="form-field">
+              <label for="goal-saved">Ahorrado Actual</label>
+              <input type="number" id="goal-saved" class="input" step="1" min="0" required />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="goal-due">Fecha Objetivo (YYYY-MM)</label>
+              <input type="month" id="goal-due" class="input" />
+            </div>
+            <div class="form-field">
+              <label for="goal-priority">Prioridad</label>
+              <select id="goal-priority" class="select">
+                <option value="Alta">Alta</option>
+                <option value="Media">Media</option>
+                <option value="Baja">Baja</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="goal-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Meta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nueva / Editar Factura Periódica -->
+  <div id="bill-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="bill-modal-title">
+      <div class="modal-header">
+        <h3 id="bill-modal-title">Nueva Factura Periódica</h3>
+        <button class="btn btn-icon" data-close-modal="bill-modal">✕</button>
+      </div>
+      <form id="bill-form">
+        <div class="modal-body">
+          <input type="hidden" id="bill-id" />
+          <div class="form-field">
+            <label for="bill-name">Nombre de la Factura</label>
+            <input type="text" id="bill-name" class="input" placeholder="Ej. Radio y TV (Serafe), Seguro Coche, Luz..." required />
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="bill-amount" id="bill-amount-label">Importe Total de la Factura</label>
+              <input type="number" id="bill-amount" class="input" step="0.01" min="0.01" placeholder="0.00" required />
+            </div>
+            <div class="form-field">
+              <label for="bill-frequency">Frecuencia</label>
+              <select id="bill-frequency" class="select" required>
+                <option value="Anual">Anual (1 vez al año)</option>
+                <option value="Semestral">Semestral (cada 6 meses)</option>
+                <option value="Trimestral">Trimestral (cada 3 meses)</option>
+                <option value="Bimestral">Bimestral (cada 2 meses)</option>
+                <option value="Mensual">Mensual (cada mes)</option>
+              </select>
+            </div>
+          </div>
+          <div id="bill-calc-preview" class="summary-strip" style="padding:10px 14px;font-size:12px">
+            <span>Provisión mensual (hucha): <strong>0 CHF / mes</strong></span>
+            <span>Total año: <strong>0 CHF</strong></span>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="bill-category">Categoría de Gasto</label>
+              <select id="bill-category" class="select" required></select>
+            </div>
+            <div class="form-field">
+              <label for="bill-method">Método de Pago</label>
+              <select id="bill-method" class="select" required></select>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="bill-due">Próxima Fecha de Vencimiento</label>
+            <input type="date" id="bill-due" class="input" required />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="bill-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Factura</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Eliminar Movimiento Recurrente -->
+  <div id="delete-recurring-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="del-rec-title" style="max-width:440px">
+      <div class="modal-header">
+        <h3 id="del-rec-title">Eliminar movimiento recurrente</h3>
+        <button class="btn btn-icon" data-close-modal="delete-recurring-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="del-rec-desc" class="card-sub" style="font-size:13px;color:var(--text)"></p>
+        <div style="display:flex;flex-direction:column;gap:9px">
+          <button type="button" class="btn" id="btn-del-rec-single" style="justify-content:flex-start;text-align:left;padding:11px 14px">
+            <div>
+              <div><strong>Solo este mes</strong></div>
+              <div class="card-sub" id="del-rec-single-sub" style="font-size:11.5px">Mantiene los meses anteriores y posteriores</div>
+            </div>
+          </button>
+          <button type="button" class="btn btn-primary" id="btn-del-rec-future" style="justify-content:flex-start;text-align:left;padding:11px 14px">
+            <div>
+              <div><strong>Este mes y los posteriores (Recomendado)</strong></div>
+              <div id="del-rec-future-sub" style="font-size:11.5px;opacity:0.9">Conserva intactos los meses anteriores</div>
+            </div>
+          </button>
+          <button type="button" class="btn btn-danger" id="btn-del-rec-all" style="justify-content:flex-start;text-align:left;padding:11px 14px">
+            <div>
+              <div><strong>Toda la serie completa</strong></div>
+              <div id="del-rec-all-sub" style="font-size:11.5px;opacity:0.85">Elimina todos los meses (anteriores y posteriores)</div>
+            </div>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="delete-recurring-modal">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: QR Móvil -->
+  <div id="qr-modal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="qr-modal-title" style="max-width:420px">
+      <div class="modal-header">
+        <h3 id="qr-modal-title">📱 Abrir en tu Móvil (QR)</h3>
+        <button class="btn btn-icon" data-close-modal="qr-modal">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center;text-align:center">
+        <p class="card-sub">Escanea este código con la cámara de tu teléfono conectado al <strong>mismo Wi-Fi</strong> para abrir e instalar la PWA al instante.</p>
+        <div class="qr-box">
+          <img src="./icons/lan-qr.svg" alt="Código QR para abrir Finanzas Pro en tu móvil" class="qr-img" />
+        </div>
+        <div class="qr-url-pill">
+          <code id="qr-url-text">http://192.168.1.197:8085</code>
+          <button type="button" id="btn-copy-qr-url" class="btn btn-sm btn-primary">Copiar</button>
+        </div>
+        <p class="card-sub" style="font-size:11px">En iPhone: Safari → Compartir → <em>Añadir a pantalla de inicio</em>.<br/>En Android: Chrome → <em>Instalar aplicación</em>.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="qr-modal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="./env.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

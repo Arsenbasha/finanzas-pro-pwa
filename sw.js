@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finanzas-pro-pwa-v18';
+const CACHE_NAME = 'finanzas-pro-pwa-v19';
 const APP_SHELL = [
   './',
   './index.html',
@@ -36,6 +36,8 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Stale-While-Revalidate for App Shell: opens in 0ms in Airplane Mode or weak 4G,
+// while silently updating the cache in the background when online.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
@@ -43,28 +45,38 @@ self.addEventListener('fetch', (event) => {
 
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match('./index.html'))
+      caches.match('./index.html', { ignoreSearch: true }).then((cached) => {
+        const networkUpdate = fetch(event.request)
+          .then((response) => {
+            if (response && response.status === 200) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            }
+            return response;
+          })
+          .catch(() => null);
+
+        // Return cached shell immediately if available (0ms offline boot!)
+        if (cached) return cached;
+        return networkUpdate.then((res) => res || caches.match('./index.html'));
+      })
     );
     return;
   }
 
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./index.html')))
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+      const networkFetch = fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => null);
+
+      return cached || networkFetch;
+    })
   );
 });

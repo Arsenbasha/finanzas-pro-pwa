@@ -2935,26 +2935,35 @@ async function completeAuthenticatedBoot() {
     showAuthScreen('login');
     return;
   }
+  // Open immediately from local IndexedDB (0ms offline-first boot — never block on slow 4G!)
   updateUserChrome();
-  if (!navigator.onLine) {
-    hideAuthScreen();
-    updateDbStatusLabel();
-    return;
-  }
-  const token = await getValidAccessToken();
-  if (!token) {
-    showAuthScreen('login');
-    return;
-  }
-  const memberships = await getUserWorkspaces(token);
-  if (memberships.length === 0) {
-    showAuthScreen('family');
-    return;
-  }
-  cloudCfg.workspaceId = memberships[0].workspace_id;
-  saveCloudConfig(cloudCfg);
   hideAuthScreen();
-  await syncWithCloud(false);
+  updateSyncBadge();
+  updateDbStatusLabel();
+
+  if (!navigator.onLine) return;
+
+  try {
+    const token = await getValidAccessToken();
+    if (!token) {
+      // Only force login screen if session was explicitly revoked/expired while online
+      if (!getStoredSession()) showAuthScreen('login');
+      return;
+    }
+    const memberships = await getUserWorkspaces(token);
+    if (memberships.length === 0) {
+      showAuthScreen('family');
+      return;
+    }
+    cloudCfg.workspaceId = memberships[0].workspace_id;
+    saveCloudConfig(cloudCfg);
+    await syncWithCloud(false);
+  } catch (err) {
+    // Network unreachable or flaky 4G -> stay seamlessly in offline mode
+    console.warn('Offline/flaky network during background sync:', err);
+    updateDbStatusLabel('📡 Sin conexión (local)');
+    updateSyncBadge();
+  }
 }
 
 async function triggerBiometricUnlock() {
